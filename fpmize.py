@@ -24,20 +24,32 @@
 # Vibe-coded with Mistral AI Vibe
 # -------------------------------------------------------------------------------
 
-"""fpmize.py - turn a standalone Fortran source file into an fpm project.
+"""fpmize.py - turn standalone Fortran source files into an fpm project.
 
 fpm (https://fpm.fortran-lang.org/) is the Fortran Package Manager. This
-script takes a single `.f90` file, makes a safety backup of it, runs
-`fpm new . --backfill` to scaffold a project layout in the current
-directory, then splits the source file into the two places fpm expects
-them:
+script takes one or more `.f90` files - given in compilation order, just
+like on a `gfortran` command line - makes a safety backup of each of
+them, runs `fpm new . --backfill` to scaffold a project layout in the
+current directory, then splits the sources into the two places fpm
+expects them:
 
-  - the main program        -> app/main.f90
+  - the main program         -> app/main.f90
   - modules, submodules and
     free-standing procedures -> src/<project_name>.f90
 
-The original file is left untouched (besides the backup) so the user can
-review the result and delete it manually.
+If several programs are found, the first one becomes app/main.f90 and
+each extra one is written to app/<program_name>.f90, which fpm builds as
+a separate executable.
+
+When free-standing procedures (outside any module) are present, the
+script adds the following to fpm.toml so they can be called without
+providing Fortran interfaces:
+
+  [fortran]
+  implicit-external = true
+
+The original files are left untouched (besides the backups) so the user
+can review the result and delete them manually.
 """
 
 import argparse
@@ -109,8 +121,8 @@ def unit_name(first_line, kind):
     return match.group(1) if match else None
 
 
-def parse_units(text):
-    """Split Fortran source text into a list of top-level units.
+def parse_units(text, filename):
+    """Split one Fortran source file into its top-level units.
 
     Returns a tuple (programs, lib_units, orphans):
       - programs:  units of kind 'program', in order of appearance
@@ -154,8 +166,8 @@ def parse_units(text):
                 current = None
     if current is not None:
         die(
-            f"unit '{current['kind']} {current['name'] or '?'}' is never closed "
-            "(missing 'end'?): file left untouched, nothing was modified."
+            f"{filename}: unit '{current['kind']} {current['name'] or '?'}' is never "
+            "closed (missing 'end'?): files left untouched, nothing was modified."
         )
     return programs, lib_units, orphans
 
@@ -175,8 +187,8 @@ def fpm_project_name():
     """Read the project name from fpm.toml, or return None.
 
     `fpm new .` derives the project name from the directory name, not from
-    the source file, so fpm.toml is the authoritative source. The fallback
-    (file stem) is only used when fpm.toml is missing or unreadable.
+    the source files, so fpm.toml is the authoritative source. The fallback
+    (first file stem) is only used when fpm.toml is missing or unreadable.
     """
     toml = Path("fpm.toml")
     if toml.is_file():
@@ -220,12 +232,43 @@ def run_fpm_new():
         die(f"fpm new . --backfill failed (exit code {result.returncode}).")
 
 
+def add_implicit_external():
+    """Add 'implicit-external = true' under the [fortran] section of
+    fpm.toml, creating the section if needed.
+
+    This lets the main program call free-standing procedures (outside any
+    module) without providing Fortran interfaces, mirroring what a plain
+    `gfortran <files>` link step would do.
+    """
+    toml = Path("fpm.toml")
+    if not toml.is_file():
+        return
+    content = toml.read_text(encoding="utf-8", errors="replace")
+    if re.search(r"(?m)^\s*implicit-external\s*=", content):
+        return
+    lines = content.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() == "[fortran]":
+            # Insert the key right after the existing [fortran] header;
+            # key order inside a TOML section does not matter.
+            lines.insert(index + 1, "implicit-external = true")
+            break
+    else:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.append("[fortran]")
+        lines.append("implicit-external = true")
+    toml.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("fpm.toml: added 'implicit-external = true' under [fortran] "
+          "(free-standing procedures can be called without interfaces).")
+
+
 def write_app(programs):
     """Write the program unit(s) into the app/ directory.
 
     The first program replaces fpm's boilerplate app/main.f90 entirely
     (replacing is safer than editing in place: the generated file only
-    holds placeholder code). If the source file contains several programs,
+    holds placeholder code). If the sources contain several programs,
     each extra one goes to app/<program_name>.f90, which fpm builds as a
     separate executable. With no program at all, fpm's default main.f90
     is kept and the user is warned.
@@ -241,8 +284,13 @@ def write_app(programs):
     app_main.parent.mkdir(parents=True, exist_ok=True)
     app_main.write_text("\n".join(main_program["lines"]).rstrip() + "\n", encoding="utf-8")
     print(f"app/main.f90: replaced with main program '{main_program['name'] or 'main'}'.")
-    for index, program in enumerate(extras, 1):
-        name = program["name"] or f"program{index}"
+    used_names = set()
+    for program in extras:
+        name = program["name"] or "program"
+        if name in used_names:
+            die(f"several unnamed or duplicate programs named '{name}': "
+                "rename them so each executable gets its own file.")
+        used_names.add(name)
         target = Path("app") / f"{name}.f90"
         target.write_text("\n".join(program["lines"]).rstrip() + "\n", encoding="utf-8")
         print(f"  extra program '{name}' written to {target} (separate fpm executable).")
@@ -251,12 +299,15 @@ def write_app(programs):
 def write_src(lib_units, orphans, project_name):
     """Write the library units into src/<project_name>.f90.
 
-    fpm scaffolds src/<project_name>.f90 with a placeholder module; that
-    file is replaced with the user's modules and procedures. If the
-    expected file does not exist (custom or pre-existing fpm.toml), a
-    single .f90 file already present in src/ is reused instead, otherwise
-    the file is created. Orphan lines (preprocessor directives, etc.) are
-    appended at the end with a warning.
+    Units from all input files are concatenated in the order the files
+    were given, i.e. the compilation order. fpm resolves dependencies
+    itself, so the order only matters for readability. fpm scaffolds
+    src/<project_name>.f90 with a placeholder module; that file is
+    replaced with the user's units. If the expected file does not exist
+    (custom or pre-existing fpm.toml), a single .f90 file already present
+    in src/ is reused instead, otherwise the file is created. Orphan
+    lines (preprocessor directives, etc.) are appended at the end with a
+    warning.
     """
     if not lib_units and not orphans:
         print("No modules found: the src/ file generated by fpm was left as is.")
@@ -280,38 +331,64 @@ def write_src(lib_units, orphans, project_name):
 
 
 def main():
-    """Entry point: parse the argument, validate and split the source file,
-    back it up, scaffold the fpm project, then dispatch the units."""
+    """Entry point: parse the arguments, validate and split the source
+    files, back them up, scaffold the fpm project, then dispatch the
+    units."""
     parser = argparse.ArgumentParser(
-        description="Turn a standalone Fortran (.f90) file into an fpm project in the current directory."
+        description="Turn one or more Fortran (.f90) files, given in compilation order, "
+                    "into an fpm project in the current directory."
     )
-    parser.add_argument("file", help="name of the Fortran file, e.g. myproject.f90")
+    parser.add_argument(
+        "files",
+        nargs="+",
+        help="Fortran files in compilation order, e.g. procs.f90 m1.f90 m2.f90 main.f90",
+    )
     args = parser.parse_args()
 
-    source = Path(args.file)
-    if not source.is_file():
-        die(f"file '{args.file}' does not exist in the current directory.")
+    sources = [Path(name) for name in args.files]
+    for source in sources:
+        if not source.is_file():
+            die(f"file '{source}' does not exist in the current directory.")
 
-    # Parse first: if the file cannot be split into units, abort before
-    # touching anything on disk.
-    text = read_text(source)
-    programs, lib_units, orphans = parse_units(text)
-    if not programs and not lib_units and not orphans:
-        die("no Fortran unit found in this file: nothing to do.")
+    # Parse every file first: if any file cannot be split into units,
+    # abort before touching anything on disk.
+    all_programs = []
+    all_lib_units = []
+    all_orphans = []
+    for source in sources:
+        text = read_text(source)
+        programs, lib_units, orphans = parse_units(text, source)
+        if not programs and not lib_units and not orphans:
+            print(f"Warning: no Fortran unit found in '{source}', skipping it.")
+            continue
+        all_programs.extend(programs)
+        all_lib_units.extend(lib_units)
+        all_orphans.extend(orphans)
+    if not all_programs and not all_lib_units and not all_orphans:
+        die("no Fortran unit found in any of the given files: nothing to do.")
 
-    backup = make_backup(source)
-    print(f"Backed up '{source}' to '{backup}'.")
+    backups = []
+    for source in sources:
+        backup = make_backup(source)
+        backups.append((source, backup))
+        print(f"Backed up '{source}' to '{backup}'.")
 
     run_fpm_new()
-    project_name = fpm_project_name() or sanitize_name(source.stem)
+    project_name = fpm_project_name() or sanitize_name(sources[0].stem)
     print(f"fpm project: {project_name}.")
 
-    write_app(programs)
-    write_src(lib_units, orphans, project_name)
+    # Free-standing procedures (outside any module) need implicit-external
+    # so the main program can call them without Fortran interfaces.
+    if any(unit["kind"] in ("subroutine", "function") for unit in all_lib_units):
+        add_implicit_external()
+
+    write_app(all_programs)
+    write_src(all_lib_units, all_orphans, project_name)
 
     print()
     print("Conversion done. Deleting the following is left up to you:")
-    print(f"  - the original Fortran file '{source}' (safety copy: {backup}),")
+    for source, backup in backups:
+        print(f"  - the original Fortran file '{source}' (safety copy: {backup}),")
     print("  - any other pre-existing file in the project directory you do not want to keep.")
     print()
     print("To build and run the project: fpm run")
