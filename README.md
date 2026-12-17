@@ -2,7 +2,9 @@
 
 `fpmize` is a small Python script that turns a standalone Fortran source
 file into an [fpm](https://fpm.fortran-lang.org/) (Fortran Package Manager)
-project, so you can build, test and run it with modern fpm tooling.
+project, so you can build, test and run it with modern fpm tooling. It was
+vibe-coded with Mistral AI Vibe. The code was reviewed but by security keep
+a copy of your directory before running it.
 
 ## What it does
 
