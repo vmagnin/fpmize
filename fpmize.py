@@ -20,6 +20,9 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
+# -------------------------------------------------------------------------------
+# Vibe-coded with Mistral AI Vibe
+# -------------------------------------------------------------------------------
 
 """fpmize.py - turn a standalone Fortran source file into an fpm project.
 
