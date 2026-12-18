@@ -29,11 +29,12 @@ performs the following steps:
    - the main `program` replaces the boilerplate `app/main.f90` created by
      fpm (replacing is preferred over editing in place: the generated file
      only contains placeholder code);
-   - all other units — `module`s, `submodule`s and free-standing
-     `subroutine`s/functions — replace the placeholder
-     `src/<project_name>.f90`. The project name is read from the generated
-     `fpm.toml` (fpm derives it from the directory name, not from the
-     source files); the first file stem is used as a fallback.
+   - every other file — `module`s, `submodule`s, free-standing
+     `subroutine`s/functions — is written to `src/` **under its own name**,
+     as an individual file (no concatenation). fpm analyzes the module
+     dependencies itself and compiles the files in the correct order.
+     The fpm placeholder `src/<project_name>.f90` is removed unless an
+     input file overwrote it.
 4. **Final report** — the script prints what was done and reminds you that
    deleting the original `.f90` files (and any other pre-existing file you
    do not want to keep) is left up to you.
@@ -50,9 +51,11 @@ order**:
 
 Here `procs.f90` may contain procedures outside any module, `m1.f90` and
 `m2.f90` modules, and `main.f90` the main program (any file names work).
-The units of all files are concatenated into `src/<project_name>.f90` in
-that same order — fpm resolves dependencies itself, so the order only
-matters for readability.
+Each file is kept **individual** in `src/` under its own name —
+`src/procs.f90`, `src/m1.f90`, `src/m2.f90` — which is more convenient
+for you, and lets fpm determine the compilation order itself from the
+module dependencies. A file that also contains a program keeps its
+library part in `src/` while the program goes to `app/`.
 
 When free-standing procedures (outside any module) are found, the script
 adds the following two lines to `fpm.toml`, so the main program can call
@@ -124,10 +127,13 @@ myproject/
 ├── m2.f90.bak
 ├── main.f90.bak
 ├── app/
-│   └── main.f90           # your main program
+│   ├── main.f90           # your main program
+│   └── second.f90         # extra programs, if any (separate executables)
 ├── example/
 ├── src/
-│   └── <project_name>.f90 # your modules and procedures
+│   ├── procs.f90          # your files, kept individually under
+│   ├── m1.f90             # their own names
+│   └── m2.f90
 └── test/
 ```
 
@@ -142,7 +148,7 @@ The script tries to fail early and cleanly:
 - If `fpm` is not found in `PATH`, or `fpm new . --backfill` fails, it
   exits with an error (the backups have already been made at that point).
 - Lines found outside any unit (typically preprocessor directives) are
-  appended at the end of the `src/` file, with a warning.
+  appended at the end of their file in `src/`, with a warning.
 
 ## Limitations
 
@@ -153,9 +159,9 @@ The script tries to fail early and cleanly:
 - Only the first program is kept in `app/main.f90`; extra programs are
   placed in separate files as described above, and must have distinct
   names.
-- All library units are merged into a single `src/<project_name>.f90`;
-  name clashes between units of the different input files are left to the
-  Fortran compiler to report.
+- Input files keep their own names in `src/`, so they must have distinct
+  base names; name clashes between units of the different input files
+  are left to the Fortran compiler to report.
 
 ## License
 
