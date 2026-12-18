@@ -182,6 +182,8 @@ class MultiFileTests(EndToEndTestCase):
         self.assertIn("implicit-external = true", (self.workdir / "fpm.toml").read_text())
         self.assertTrue((self.workdir / "procs.f90.bak").exists())
         self.assertTrue((self.workdir / "main.f90.bak").exists())
+        self.assertIn("Line statistics (before -> after):", proc.stdout)
+        self.assertIn("total: 23 -> 23 lines (+0)", proc.stdout)
 
 
 class SingleFileTests(EndToEndTestCase):
@@ -220,6 +222,7 @@ class SingleFileTests(EndToEndTestCase):
         self.assertIn("module m", content)
         self.assertIn("program my_app", (self.workdir / "app" / "main.f90").read_text())
         self.assertFalse((self.workdir / "src" / f"{self.workdir.name}.f90").exists())
+        self.assertIn("Line statistics (before -> after):", proc.stdout)
 
 
 if __name__ == "__main__":

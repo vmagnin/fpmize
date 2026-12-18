@@ -40,9 +40,11 @@ performs the following steps:
    - comment headers at the top of each file (purpose, license...) and
      the comments between units are preserved and re-emitted with their
      unit.
-4. **Final report** — the script prints what was done and reminds you that
-   deleting the original `.f90` files (and any other pre-existing file you
-   do not want to keep) is left up to you.
+4. **Final report** — the script prints line statistics (each input file
+   before the conversion vs. the files derived from it: the counts should
+   match, small differences come from blank-line normalization), and
+   reminds you that deleting the original `.f90` files (and any other
+   pre-existing file you do not want to keep) is left up to you.
 
 ### Several source files
 

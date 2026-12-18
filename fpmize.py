@@ -163,6 +163,7 @@ def parse_units(text, filename):
                     "name": unit_name(line, kind),
                     "lines": [line],
                     "leading": leading,
+                    "source": filename,
                 }
                 leading = []
             else:
@@ -286,7 +287,12 @@ def emit_unit(unit):
     return "\n".join(unit["leading"] + unit["lines"]).strip()
 
 
-def write_app(programs):
+def count_lines(path):
+    """Count the lines of a file as splitlines() does."""
+    return len(path.read_text(encoding="utf-8").splitlines())
+
+
+def write_app(programs, outputs):
     """Write the program unit(s) into the app/ directory.
 
     The first program replaces fpm's boilerplate app/main.f90 entirely
@@ -294,7 +300,8 @@ def write_app(programs):
     holds placeholder code). If the sources contain several programs,
     each extra one goes to app/<program_name>.f90, which fpm builds as a
     separate executable. With no program at all, fpm's default main.f90
-    is kept and the user is warned.
+    is kept and the user is warned. Every written file is recorded in
+    `outputs`, keyed by its input file, for the line statistics.
     """
     if not programs:
         print(
@@ -315,15 +322,17 @@ def write_app(programs):
     app_main = Path("app") / "main.f90"
     app_main.parent.mkdir(parents=True, exist_ok=True)
     app_main.write_text(normalize(emit_unit(main_program)), encoding="utf-8")
+    outputs.setdefault(main_program["source"], []).append((app_main, count_lines(app_main)))
     print(f"app/main.f90: replaced with main program '{main_program['name'] or 'main'}'.")
     for program in extras:
         name = program["name"] or "program"
         target = Path("app") / f"{name}.f90"
         target.write_text(normalize(emit_unit(program)), encoding="utf-8")
+        outputs.setdefault(program["source"], []).append((target, count_lines(target)))
         print(f"  extra program '{name}' written to {target} (separate fpm executable).")
 
 
-def write_src(file_results):
+def write_src(file_results, outputs):
     """Write the library files into src/, one output file per input file.
 
     Each file containing modules, submodules or free-standing procedures
@@ -332,7 +341,9 @@ def write_src(file_results):
     compile the files in the correct order. A file that also contains a
     program keeps its library part here, the program goes to app/.
     Orphan lines (preprocessor directives, etc.) are appended at the end
-    of their file with a warning. Returns the list of file names written.
+    of their file with a warning. Every written file is recorded in
+    `outputs`, keyed by its input file, for the line statistics. Returns
+    the list of file names written.
     """
     src_dir = Path("src")
     src_dir.mkdir(parents=True, exist_ok=True)
@@ -351,6 +362,7 @@ def write_src(file_results):
             parts.append("\n".join(result["orphans"]).rstrip())
         existed = target.exists()
         target.write_text(normalize("\n\n".join(parts)), encoding="utf-8")
+        outputs.setdefault(result["source"], []).append((target, count_lines(target)))
         action = "replaced" if existed else "created"
         print(f"{target}: {action} from {result['source']} "
               f"({len(result['lib_units'])} library unit(s)).")
@@ -382,6 +394,32 @@ def remove_fpm_placeholder(project_name, written, pre_existing_src):
     if placeholder.is_file():
         placeholder.unlink()
         print(f"{placeholder}: removed (fpm placeholder, replaced by your own source files).")
+
+
+def print_stats(file_results, outputs):
+    """Print line statistics: for each input file, its line count before
+    the conversion and the total lines of the files derived from it.
+
+    The conversion is almost verbatim, so the counts should match; small
+    differences come from the normalization (blank-line runs collapsed to
+    one, trailing blank lines trimmed, final newline ensured).
+    """
+    print()
+    print("Line statistics (before -> after):")
+    total_before = 0
+    total_after = 0
+    for result in file_results:
+        before = result["before"]
+        total_before += before
+        produced = outputs.get(result["source"], [])
+        after = sum(count for _, count in produced)
+        total_after += after
+        if produced:
+            where = " + ".join(f"{path} ({count})" for path, count in produced)
+        else:
+            where = "(skipped, no Fortran unit)"
+        print(f"  {result['source'].name}: {before} -> {after} lines  [{where}]")
+    print(f"  total: {total_before} -> {total_after} lines ({total_after - total_before:+d})")
 
 
 def main():
@@ -424,7 +462,8 @@ def main():
             print(f"Warning: no Fortran unit found in '{source}', skipping it.")
             continue
         file_results.append(
-            {"source": source, "programs": programs, "lib_units": lib_units, "orphans": orphans}
+            {"source": source, "programs": programs, "lib_units": lib_units,
+             "orphans": orphans, "before": len(text.splitlines())}
         )
         all_programs.extend(programs)
     if not file_results:
@@ -451,9 +490,11 @@ def main():
     if any(unit["kind"] in ("subroutine", "function") for unit in all_lib_units):
         add_implicit_external()
 
-    write_app(all_programs)
-    written = write_src(file_results)
+    outputs = {}
+    write_app(all_programs, outputs)
+    written = write_src(file_results, outputs)
     remove_fpm_placeholder(project_name, written, pre_existing_src)
+    print_stats(file_results, outputs)
 
     print()
     print("Conversion done. Deleting the following is left up to you:")
