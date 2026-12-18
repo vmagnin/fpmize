@@ -12,14 +12,12 @@ jobs:
       matrix:
         python-version: ["3.9", "3.12"]
     steps:
-      # This repository uses the SHA-256 object format; actions/checkout
-      # initializes its local repository in SHA-1 by default, which makes
-      # the fetch fail with "mismatched algorithms".
-      - name: Configure Git for a SHA-256 repository
-        run: git config --global extensions.objectFormat sha256
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.head_ref || github.ref }}
+      # This repository uses the SHA-256 object format, which
+      # actions/checkout does not support yet (actions/checkout#1843):
+      # a plain `git clone` auto-detects the object format, so check out
+      # with it instead.
+      - name: Check out the repository
+        run: git clone --depth=1 --branch "${{ github.head_ref || github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
