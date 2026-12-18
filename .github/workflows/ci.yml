@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      # This repository uses the SHA-256 object format, which
+      # actions/checkout does not support yet (actions/checkout#1843):
+      # a plain `git clone` auto-detects the object format, so check out
+      # with it instead.
+      - name: Check out the repository
+        run: git clone --depth=1 --branch "${{ github.head_ref || github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
