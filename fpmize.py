@@ -42,6 +42,9 @@ current directory, then dispatches the sources where fpm expects them:
                                 dependencies itself and compiles the
                                 files in the correct order
 
+Comment headers at the top of each file (purpose, license...) and the
+comments between units are preserved and re-emitted with their unit.
+
 When free-standing procedures (outside any module) are present, the
 script adds the following to fpm.toml so they can be called without
 providing Fortran interfaces:
@@ -132,17 +135,22 @@ def parse_units(text, filename):
       - orphans:   non-empty, non-comment lines found outside any unit,
         typically preprocessor directives
 
-    Each unit is a dict with its kind, name (or None) and the original
-    source lines, so the text can be re-emitted verbatim.
+    Each unit is a dict with its kind, name (or None), the original
+    source lines, and the comment/blank lines that preceded it in the
+    original file (`leading`): the file header (purpose, license...) and
+    the comments between units are kept this way and re-emitted with
+    their unit.
     """
     programs = []
     lib_units = []
     orphans = []
     current = None
+    leading = []
     for line in text.splitlines():
         if current is None:
             stripped = line.strip()
             if not stripped or stripped.startswith("!"):
+                leading.append(line)
                 continue
             if MODULE_PROCEDURE_RE.match(line):
                 orphans.append(line)
@@ -154,7 +162,9 @@ def parse_units(text, filename):
                     "kind": kind,
                     "name": unit_name(line, kind),
                     "lines": [line],
+                    "leading": leading,
                 }
+                leading = []
             else:
                 orphans.append(line)
         else:
@@ -264,6 +274,18 @@ def add_implicit_external():
           "(free-standing procedures can be called without interfaces).")
 
 
+def normalize(text):
+    """Trim the text and collapse blank-line runs, keeping at most one
+    blank line between blocks."""
+    return re.sub(r"\n{3,}", "\n\n", text.strip()) + "\n"
+
+
+def emit_unit(unit):
+    """Re-emit a unit with the comment/blank lines (file header, section
+    comments) that preceded it in the original source file."""
+    return "\n".join(unit["leading"] + unit["lines"]).strip()
+
+
 def write_app(programs):
     """Write the program unit(s) into the app/ directory.
 
@@ -292,12 +314,12 @@ def write_app(programs):
         used_names.add(name)
     app_main = Path("app") / "main.f90"
     app_main.parent.mkdir(parents=True, exist_ok=True)
-    app_main.write_text("\n".join(main_program["lines"]).rstrip() + "\n", encoding="utf-8")
+    app_main.write_text(normalize(emit_unit(main_program)), encoding="utf-8")
     print(f"app/main.f90: replaced with main program '{main_program['name'] or 'main'}'.")
     for program in extras:
         name = program["name"] or "program"
         target = Path("app") / f"{name}.f90"
-        target.write_text("\n".join(program["lines"]).rstrip() + "\n", encoding="utf-8")
+        target.write_text(normalize(emit_unit(program)), encoding="utf-8")
         print(f"  extra program '{name}' written to {target} (separate fpm executable).")
 
 
@@ -324,11 +346,11 @@ def write_src(file_results):
             die(f"several input files are named '{target.name}': "
                 "rename them so each gets its own file in src/.")
         used_names.add(target.name)
-        parts = ["\n".join(unit["lines"]).rstrip() for unit in result["lib_units"]]
+        parts = [emit_unit(unit) for unit in result["lib_units"]]
         if result["orphans"]:
             parts.append("\n".join(result["orphans"]).rstrip())
         existed = target.exists()
-        target.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+        target.write_text(normalize("\n\n".join(parts)), encoding="utf-8")
         action = "replaced" if existed else "created"
         print(f"{target}: {action} from {result['source']} "
               f"({len(result['lib_units'])} library unit(s)).")

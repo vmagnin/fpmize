@@ -1,5 +1,7 @@
 # fpmize
 
+[![CI](https://github.com/vmagnin/fpmize/actions/workflows/ci.yml/badge.svg)](https://github.com/vmagnin/fpmize/actions/workflows/ci.yml)
+
 `fpmize` is a small Python script that turns standalone Fortran source
 files into an [fpm](https://fpm.fortran-lang.org/) (Fortran Package
 Manager) project, so you can build, test and run it with modern fpm
@@ -35,6 +37,9 @@ performs the following steps:
      dependencies itself and compiles the files in the correct order.
      The fpm placeholder `src/<project_name>.f90` is removed unless an
      input file overwrote it.
+   - comment headers at the top of each file (purpose, license...) and
+     the comments between units are preserved and re-emitted with their
+     unit.
 4. **Final report** — the script prints what was done and reminds you that
    deleting the original `.f90` files (and any other pre-existing file you
    do not want to keep) is left up to you.
@@ -162,6 +167,19 @@ The script tries to fail early and cleanly:
 - Input files keep their own names in `src/`, so they must have distinct
   base names; name clashes between units of the different input files
   are left to the Fortran compiler to report.
+
+## Testing
+
+The test suite runs automatically on every push and every pull request
+through GitHub Actions (see `.github/workflows/ci.yml`, badge at the top
+of this file). To run it locally:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+The end-to-end tests use a small mock of `fpm new . --backfill`, so
+neither fpm nor a Fortran compiler is needed to run them.
 
 ## License
 
